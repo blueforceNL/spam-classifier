@@ -1,8 +1,15 @@
 #include "heuristic.h"
 #include <encodings.h>
 #include <vector>
+#include <algorithm>
 
 #define MIN_SCRIPT_LENGTH 128
+#define MAX_NUMBER_OF_ATTACHMENTS (uint32_t)3
+
+// List of file extensions marked as suspicious for spam emails. Not a very strong check, but different rules stack on top of each other.
+std::vector<std::string> list_of_suspicious_attachment_exts = {
+	"htm", "html", "iso", "img", "lnk", "js", "vbs", "hta", "one", "svg", "xlsm", "docm"
+};
 
 // C++23 implements the contains function for std::string but the compiler doesn't support that yet. So let's implement ourselves for now.
 static bool string_contains(const std::string& str, const char* substr)
@@ -12,6 +19,7 @@ static bool string_contains(const std::string& str, const char* substr)
 
 // Tests the HTML body for script tags having a minimum length.
 // Email clients should ignore scripts, but attackers still like to try.
+// Script tags enclosed inside the script will be incorrectly identified as the closing tag, but that doesn't matter too much.
 static bool test_html_script_tags(const std::string& body)
 {
 	// Find first occurrence of script tag.
@@ -27,29 +35,70 @@ static bool test_html_script_tags(const std::string& body)
 	return script_length >= MIN_SCRIPT_LENGTH;
 }
 
+// Tests whether there are attachments having a file extension suggesting a high risk in an email message.
+// Returns the number of matching attachments to be reduced to a boolean later.
+static uint32_t has_questionable_attachment_exts(nlohmann::json& attachment_input)
+{
+	// Iterate through attachments and test the file extensions.
+	uint32_t num_matches = 0;
+	for (auto const& att : attachment_input)
+	{
+		// Sanity check on filename field. It must be present.
+		if (att["filename"].is_null()) continue;
+
+		// Extract filename and test for substrings.
+		const auto& filename = att["filename"].get<std::string>();
+		auto ext_pos = filename.find(".");
+		if (ext_pos != std::string::npos)
+		{
+			// Store the file extensions without the dot.
+			const uint32_t ext_length = filename.length() - ext_pos - 1;
+			const std::string ext_str(filename.c_str() + ext_pos + 1, ext_length);
+
+			// Test whether it is included in the suspicious extensions list.
+			if (std::find(list_of_suspicious_attachment_exts.begin(), list_of_suspicious_attachment_exts.end(), ext_str) != list_of_suspicious_attachment_exts.end()) ++num_matches;
+		}
+	}
+
+	return num_matches;
+}
+
 // Analyzes mail message features using heuristics and outputs a score based on those results.
 bool heuristic_proc(nlohmann::json& input, classifier_module_result& output)
 {
 	// We start with a score of zero, since we have no idea what we are dealing with yet.
 	uint32_t score = 0;
 
+	// Get mail component of input.
+	const auto mail_input = input["mail"];
+
 	// Obtain body if applicable and decode it.
 	std::string body;
-	if (!input["mail"]["encoded_body"].is_null())
+	if (!mail_input["encoded_body"].is_null())
 	{
-		body = base64_decode(input["mail"]["encoded_body"]);
+		body = base64_decode(mail_input["encoded_body"]);
 	}
 
 	// Rule 1: script tags inside the body having a minimum, non-trivial length, add to the score of suspiciousness.
 	if (test_html_script_tags(body)) score += 10;
 
 	// Rule 2: not very strong but quite suspicious: at least two occurrences of the word 'iframe'.
-	auto first_iframe_pos = body.find("iframe");
-	if (first_iframe_pos != std::string::npos && body.find("iframe", first_iframe_pos + 1) != std::string::npos) score += 5;
+	auto first_iframe_pos = body.find("<iframe");
+	if (first_iframe_pos != std::string::npos && body.find("/iframe>", first_iframe_pos + 1) != std::string::npos) score += 5;
+
+	// Perform detection rules on attachments.
+	if (!mail_input["num_attachments"].is_null() && mail_input["num_attachments"] > 0)
+	{
+		// Rule 3: some attachment file extensions are likely to contain scripts. Take into account the number of attachments
+		// but with a certain ceiling to avoid dominating the score with ten attachments. After all, we don't expect a lot of
+		// attachments inside a phishing email.
+		score += std::min(has_questionable_attachment_exts(input["attachments"]), MAX_NUMBER_OF_ATTACHMENTS) * 5;
+	}
 
 	// Did any of the rules match? If so, output the result object.
 	if (!score) return false;
 
+	// Still here, so return a positive result.
 	output.confidence = score;
 	return true;
 }
