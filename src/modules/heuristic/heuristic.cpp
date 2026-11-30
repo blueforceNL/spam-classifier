@@ -44,7 +44,7 @@ static uint32_t has_questionable_attachment_exts(nlohmann::json& attachment_inpu
 	for (auto const& att : attachment_input)
 	{
 		// Sanity check on filename field. It must be present.
-		if (att["filename"].is_null()) continue;
+		if (att.find("filename") == att.end()) continue;
 
 		// Extract filename and test for substrings.
 		const auto& filename = att["filename"].get<std::string>();
@@ -69,12 +69,13 @@ bool heuristic_proc(nlohmann::json& input, classifier_module_result& output)
 	// We start with a score of zero, since we have no idea what we are dealing with yet.
 	uint32_t score = 0;
 
-	// Get mail component of input.
+	// Get mail component of input, sanity check it first.
+	if (input.find("mail") == input.end()) return false;
 	const auto mail_input = input["mail"];
 
 	// Obtain body if applicable and decode it.
 	std::string body;
-	if (!mail_input["encoded_body"].is_null())
+	if (mail_input.find("encoded_body") != mail_input.end())
 	{
 		body = base64_decode(mail_input["encoded_body"]);
 	}
@@ -87,7 +88,7 @@ bool heuristic_proc(nlohmann::json& input, classifier_module_result& output)
 	if (first_iframe_pos != std::string::npos && body.find("/iframe>", first_iframe_pos + 1) != std::string::npos) score += 5;
 
 	// Perform detection rules on attachments.
-	if (!mail_input["num_attachments"].is_null() && mail_input["num_attachments"] > 0)
+	if (mail_input.find("num_attachments") != mail_input.end() && mail_input["num_attachments"] > 0 && input.find("attachments") != input.end())
 	{
 		// Rule 3: some attachment file extensions are likely to contain scripts. Take into account the number of attachments
 		// but with a certain ceiling to avoid dominating the score with ten attachments. After all, we don't expect a lot of
