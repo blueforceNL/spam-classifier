@@ -121,6 +121,22 @@ bool heuristic_proc(nlohmann::json& input, classifier_module_result& output)
 			score += rule_3_score;
 			output.rules.push_back(module_result_rule(3, "Suspicious file extensions or double file extensions in attachments", rule_3_score));
 		}
+
+		// Rule 4: a mismatch between the actual MIME-type the sender-specified Content-Type is suspicious.
+		for (auto const& att : input["attachments"])
+		{
+			// Do a sanity check on the fields involved.
+			if (att.find("mime_type") == att.end() || att["mime_type"].is_null() || att.find("content_type") == att.end() || att["content_type"].is_null()) continue;
+
+			// Compare the MIME-types.
+			if (att["mime_type"] != att["content_type"])
+			{
+				// Found a mismatch, increase the score once to avoid dominating the final score by accident.
+				output.rules.push_back(module_result_rule(4, "Mismatch between attachment Content-Type header and locally computed MIME-type", 10));
+				score += 10;
+				break;
+			}
+		}
 	}
 
 	// Did any of the rules match? If so, output the result object.
