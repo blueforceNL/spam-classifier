@@ -272,7 +272,7 @@ if len(extracted_btc_result) > 0:
 	json_obj["extracted_btc"] = extracted_btc
 
 # Select all attachments extracted from the database and add them to the JSON object. If there are not attachments, we omit the object.
-attachments_result = execute_select_sql_query(database, "SELECT sha256_hash,size,filename,filename_on_disk,mime_types.description FROM mail_attachment_link JOIN potentially_malicious_attachments ON potentially_malicious_attachments.id = attachment_id JOIN mime_types ON mime_type_id = mime_types.id WHERE mail_id = %s", (mail_id,))
+attachments_result = execute_select_sql_query(database, "SELECT sha256_hash,size,filename,filename_on_disk,mime_types.description,content_type FROM mail_attachment_link JOIN potentially_malicious_attachments ON potentially_malicious_attachments.id = attachment_id JOIN mime_types ON mime_type_id = mime_types.id WHERE mail_id = %s", (mail_id,))
 num_attachments = len(attachments_result)
 attachments_dir = os.path.join(classifier_config["attachments_dir"], mail_message_filename)
 if num_attachments > 0:
@@ -285,6 +285,7 @@ if num_attachments > 0:
 		json_attachment["size"] = a[1]
 		json_attachment["filename"] = a[2]
 		json_attachment["mime_type"] = a[4]
+		json_attachment["content_type"] = a[5]
 
 		# Construct and store the path to the binary file on disk.
 		json_attachment["path"] = os.path.join(attachments_dir, a[3])
