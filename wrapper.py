@@ -306,8 +306,12 @@ command = [ './bin/spam-classifier' ]
 try:
 	p = subprocess.run(command, input=json_text, capture_output=True, text=True, timeout=classifier_timeout_seconds)
 	classifier_result = p.stdout.strip()
+	classifier_stderr = p.stderr.strip()
 except subprocess.TimeoutExpired:
 	eprint("Classifier timed out in wrapper execution on mail ID: %i!" % mail_id)
+	exit(1)
+except OSError as os_ex:
+	eprint("Failed to execute spam-classifier process! Error message: %s" % str(os_ex))
 	exit(1)
 
 # Parse the classifier output as JSON and look at the detection(s).
@@ -315,6 +319,7 @@ try:
 	classifier_json = json.loads(classifier_result)
 except:
 	eprint("Failed to parse output as JSON! Mail ID: %i" % mail_id)
+	eprint(classifier_stderr)
 	exit(1)
 
 # If verbose mode was requested, print the JSON output, and consider it a dry-run. We don't enter anything in the database.

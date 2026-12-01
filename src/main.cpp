@@ -62,6 +62,7 @@ int main(int argc, char** argv)
 		mod_result_json["confidence"] = mod_result.confidence;
 		mod_result_json["indicators"] = mod_result.indicators;
 		mod_result_json["attributes"] = mod_result.attributes;
+		mod_result_json["rules"] = mod_result.rules;
 		detections.push_back(mod_result_json);
 	}
 

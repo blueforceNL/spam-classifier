@@ -5,6 +5,7 @@
 
 #define MIN_SCRIPT_LENGTH 128
 #define MAX_NUMBER_OF_ATTACHMENTS (uint32_t)3
+#define MAX_EXTENSION_LENGTH 5
 
 // List of file extensions marked as suspicious for spam emails. Not a very strong check, but different rules stack on top of each other.
 std::vector<std::string> list_of_suspicious_attachment_exts = {
@@ -49,7 +50,7 @@ static uint32_t has_questionable_attachment_exts(nlohmann::json& attachment_inpu
 		// Extract filename and test for substrings.
 		const auto& filename = att["filename"].get<std::string>();
 		auto ext_pos = filename.find(".");
-		if (ext_pos != std::string::npos)
+		if (ext_pos != std::string::npos && ext_pos > 0)
 		{
 			// Store the file extensions without the dot.
 			const uint32_t ext_length = filename.length() - ext_pos - 1;
@@ -57,6 +58,18 @@ static uint32_t has_questionable_attachment_exts(nlohmann::json& attachment_inpu
 
 			// Test whether it is included in the suspicious extensions list.
 			if (std::find(list_of_suspicious_attachment_exts.begin(), list_of_suspicious_attachment_exts.end(), ext_str) != list_of_suspicious_attachment_exts.end()) ++num_matches;
+
+			// Continue to find another file extension; a double one (or more) could be suspicious.
+			auto next_ext_pos = filename.find(".", ext_pos - 1);
+			if (next_ext_pos != std::string::npos)
+			{
+				// A normal file extension should not be longer than 5 characters. That is the boundary we set to avoid too many false positives.
+				if (ext_pos - next_ext_pos - 1 <= MAX_EXTENSION_LENGTH)
+				{
+					// Found another file extension, making this one double.
+					++num_matches;
+				}
+			}
 		}
 	}
 
@@ -81,11 +94,19 @@ bool heuristic_proc(nlohmann::json& input, classifier_module_result& output)
 	}
 
 	// Rule 1: script tags inside the body having a minimum, non-trivial length, add to the score of suspiciousness.
-	if (test_html_script_tags(body)) score += 10;
+	if (test_html_script_tags(body))
+	{
+		output.rules.push_back(module_result_rule(1, "Script tags inside mail body with a minimum, non-trivial length", 10));
+		score += 10;
+	}
 
-	// Rule 2: not very strong but quite suspicious: at least two occurrences of the word 'iframe'.
+	// Rule 2: not very strong but quite suspicious: a simple check for iframe tags occurring after each other.
 	auto first_iframe_pos = body.find("<iframe");
-	if (first_iframe_pos != std::string::npos && body.find("/iframe>", first_iframe_pos + 1) != std::string::npos) score += 5;
+	if (first_iframe_pos != std::string::npos && body.find("/iframe>", first_iframe_pos + 1) != std::string::npos)
+	{
+		output.rules.push_back(module_result_rule(2, "Possible iframe start and end tags detected in mail body", 5));
+		score += 5;
+	}
 
 	// Perform detection rules on attachments.
 	if (mail_input.find("num_attachments") != mail_input.end() && mail_input["num_attachments"] > 0 && input.find("attachments") != input.end())
@@ -93,7 +114,9 @@ bool heuristic_proc(nlohmann::json& input, classifier_module_result& output)
 		// Rule 3: some attachment file extensions are likely to contain scripts. Take into account the number of attachments
 		// but with a certain ceiling to avoid dominating the score with ten attachments. After all, we don't expect a lot of
 		// attachments inside a phishing email.
-		score += std::min(has_questionable_attachment_exts(input["attachments"]), MAX_NUMBER_OF_ATTACHMENTS) * 5;
+		const uint32_t rule_3_score = std::min(has_questionable_attachment_exts(input["attachments"]), MAX_NUMBER_OF_ATTACHMENTS) * 5;
+		score += rule_3_score;
+		output.rules.push_back(module_result_rule(3, "Suspicious file extensions or double file extensions in attachments", rule_3_score));
 	}
 
 	// Did any of the rules match? If so, output the result object.
