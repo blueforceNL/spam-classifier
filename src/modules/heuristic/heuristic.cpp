@@ -9,7 +9,7 @@
 
 // List of file extensions marked as suspicious for spam emails. Not a very strong check, but different rules stack on top of each other.
 std::vector<std::string> list_of_suspicious_attachment_exts = {
-	"htm", "html", "iso", "img", "lnk", "js", "vbs", "hta", "one", "svg", "xlsm", "docm"
+	"htm", "html", "iso", "img", "lnk", "js", "vbs", "hta", "one", "svg", "xlsm", "docm", "exe", "bat", "com", "dll", "sys"
 };
 
 // C++23 implements the contains function for std::string but the compiler doesn't support that yet. So let's implement ourselves for now.
@@ -49,7 +49,7 @@ static uint32_t has_questionable_attachment_exts(nlohmann::json& attachment_inpu
 
 		// Extract filename and test for substrings.
 		const auto& filename = att["filename"].get<std::string>();
-		auto ext_pos = filename.find(".");
+		auto ext_pos = filename.rfind(".");
 		if (ext_pos != std::string::npos && ext_pos > 0)
 		{
 			// Store the file extensions without the dot.
@@ -60,7 +60,7 @@ static uint32_t has_questionable_attachment_exts(nlohmann::json& attachment_inpu
 			if (std::find(list_of_suspicious_attachment_exts.begin(), list_of_suspicious_attachment_exts.end(), ext_str) != list_of_suspicious_attachment_exts.end()) ++num_matches;
 
 			// Continue to find another file extension; a double one (or more) could be suspicious.
-			auto next_ext_pos = filename.find(".", ext_pos - 1);
+			auto next_ext_pos = filename.rfind(".", ext_pos - 1);
 			if (next_ext_pos != std::string::npos)
 			{
 				// A normal file extension should not be longer than 5 characters. That is the boundary we set to avoid too many false positives.
@@ -114,9 +114,13 @@ bool heuristic_proc(nlohmann::json& input, classifier_module_result& output)
 		// Rule 3: some attachment file extensions are likely to contain scripts. Take into account the number of attachments
 		// but with a certain ceiling to avoid dominating the score with ten attachments. After all, we don't expect a lot of
 		// attachments inside a phishing email.
-		const uint32_t rule_3_score = std::min(has_questionable_attachment_exts(input["attachments"]), MAX_NUMBER_OF_ATTACHMENTS) * 5;
-		score += rule_3_score;
-		output.rules.push_back(module_result_rule(3, "Suspicious file extensions or double file extensions in attachments", rule_3_score));
+		const uint32_t num_questionable_ext_matches = has_questionable_attachment_exts(input["attachments"]);
+		if (num_questionable_ext_matches)
+		{
+			const uint32_t rule_3_score = std::min(num_questionable_ext_matches, MAX_NUMBER_OF_ATTACHMENTS) * 5;
+			score += rule_3_score;
+			output.rules.push_back(module_result_rule(3, "Suspicious file extensions or double file extensions in attachments", rule_3_score));
+		}
 	}
 
 	// Did any of the rules match? If so, output the result object.
