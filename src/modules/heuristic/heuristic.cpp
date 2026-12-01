@@ -86,23 +86,28 @@ bool heuristic_proc(nlohmann::json& input, classifier_module_result& output)
 	if (input.find("mail") == input.end()) return false;
 	const auto mail_input = input["mail"];
 
-	// Obtain body if applicable and decode it.
+	// Obtain body if applicable and decode it. Some strings and patterns need to be tested on the lower-case body so we get that as well.
 	std::string body;
+	std::string lower_body;
 	if (mail_input.find("encoded_body") != mail_input.end())
 	{
 		body = base64_decode(mail_input["encoded_body"]);
+
+		// After decoding the body, canonicalize it into another buffer.
+		lower_body.reserve(body.size());
+		std::transform(body.begin(), body.end(), std::back_inserter(lower_body), [](unsigned char c) { return std::tolower(c); });
 	}
 
 	// Rule 1: script tags inside the body having a minimum, non-trivial length, add to the score of suspiciousness.
-	if (test_html_script_tags(body))
+	if (test_html_script_tags(lower_body))
 	{
 		output.rules.push_back(module_result_rule(1, "Script tags inside mail body with a minimum, non-trivial length", 10));
 		score += 10;
 	}
 
 	// Rule 2: not very strong but quite suspicious: a simple check for iframe tags occurring after each other.
-	auto first_iframe_pos = body.find("<iframe");
-	if (first_iframe_pos != std::string::npos && body.find("/iframe>", first_iframe_pos + 1) != std::string::npos)
+	auto first_iframe_pos = lower_body.find("<iframe");
+	if (first_iframe_pos != std::string::npos && lower_body.find("/iframe>", first_iframe_pos + 1) != std::string::npos)
 	{
 		output.rules.push_back(module_result_rule(2, "Possible iframe start and end tags detected in mail body", 5));
 		score += 5;
