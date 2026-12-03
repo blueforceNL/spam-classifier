@@ -34,7 +34,7 @@ def execute_mutation_sql_query(db, q, params):
 
 # Executes a SELECT query that returns results. Also a parameterized function to safeguard against SQL injection.
 def execute_select_sql_query(db, q, params):
-	with closing(db.cursor(buffered=True)) as cursorObject:
+	with closing(db.cursor(buffered=True, dictionary=True)) as cursorObject:
 		cursorObject.execute(q, params)
 		rows = cursorObject.fetchall()
 		db.commit()
@@ -83,13 +83,13 @@ def delete_message_from_disk(database, mail_id, message_file_path, num_attachmen
 	attachments_result = execute_select_sql_query(database, "SELECT id,attachment_id FROM mail_attachment_link WHERE mail_id = %s", (mail_id,))
 	for attachment_link in attachments_result:
 		# Remove the attachment link from the database.
-		execute_mutation_sql_query(database, "DELETE FROM mail_attachment_link WHERE id = %s", (attachment_link[0],))
+		execute_mutation_sql_query(database, "DELETE FROM mail_attachment_link WHERE id = %s", (attachment_link["id"],))
 
 		# Check whether there are more references to the current attachment than just this mail ID.
-		other_attachment_refs = execute_select_sql_query(database, "SELECT id FROM mail_attachment_link WHERE attachment_id = %s", (attachment_link[1],))
+		other_attachment_refs = execute_select_sql_query(database, "SELECT id FROM mail_attachment_link WHERE attachment_id = %s", (attachment_link["attachment_id"],))
 		if len(other_attachment_refs) == 0:
 			# No other references to this attachment. Delete it from the database.
-			execute_mutation_sql_query(database, "DELETE FROM potentially_malicious_attachments WHERE id = %s", (attachment_link[1],))
+			execute_mutation_sql_query(database, "DELETE FROM potentially_malicious_attachments WHERE id = %s", (attachment_link["attachment_id"],))
 
 	# Remove the mail body from the database.
 	execute_mutation_sql_query(database, "DELETE FROM mail_message_bodies WHERE mail_id = %s", (mail_id,))
@@ -99,36 +99,36 @@ def purge_existing_detections(database, mail_id):
 	detection_link_result = execute_select_sql_query(database, "SELECT id FROM mail_classifications_link WHERE mail_id = %s", (mail_id,))
 	for entry in detection_link_result:
 		# Select all indicators linked to this detection. We want to check if any of those have more than one reference.
-		classification_indicators_result = execute_select_sql_query(database, "SELECT indicator_id FROM indicator_classification_link WHERE classifications_link_id = %s", (entry[0],))
+		classification_indicators_result = execute_select_sql_query(database, "SELECT indicator_id FROM indicator_classification_link WHERE classifications_link_id = %s", (entry["id"],))
 
 		# Remove the link to the indicator from the given mail ID. Then, only other links will appear below and we should not touch them.
-		execute_mutation_sql_query(database, "DELETE FROM indicator_classification_link WHERE classifications_link_id = %s", (entry[0],))
+		execute_mutation_sql_query(database, "DELETE FROM indicator_classification_link WHERE classifications_link_id = %s", (entry["id"],))
 
 		# Iterate over the linked indicators to see if there are any other links remaining.
 		for linked_indicator in classification_indicators_result:
 			# Select all indicator links with the same ID as this one, having a different classification ID.
-			other_indicator_links_result = execute_select_sql_query(database, "SELECT id FROM indicator_classification_link WHERE indicator_id = %s", (linked_indicator[0],))
+			other_indicator_links_result = execute_select_sql_query(database, "SELECT id FROM indicator_classification_link WHERE indicator_id = %s", (linked_indicator["indicator_id"],))
 			if len(other_indicator_links_result) == 0:
 				# No other links to this indicator exist, and therefore, we can remove the indicator from the database as well.
-				execute_mutation_sql_query(database, "DELETE FROM indicators WHERE id = %s", (linked_indicator[0],))
+				execute_mutation_sql_query(database, "DELETE FROM indicators WHERE id = %s", (linked_indicator["indicator_id"],))
 
 		# Delete attributes if any are linked to this detection.
-		execute_mutation_sql_query(database, "DELETE FROM linked_attributes WHERE classifications_link_id = %s", (entry[0],))
+		execute_mutation_sql_query(database, "DELETE FROM linked_attributes WHERE classifications_link_id = %s", (entry["id"],))
 
 		# Finally, remove the classification from the database.
-		execute_mutation_sql_query(database, "DELETE FROM mail_classifications_link WHERE id = %s", (entry[0],))
+		execute_mutation_sql_query(database, "DELETE FROM mail_classifications_link WHERE id = %s", (entry["id"],))
 
 # Retrieve most recent API state.
 def get_system_api_state(database):
 	# Query API state stable.
-	system_api_state_result = execute_select_sql_query(database, "SELECT MAX(state) FROM api_state", ());
+	system_api_state_result = execute_select_sql_query(database, "SELECT MAX(state) AS max_state FROM api_state", ());
 	if len(system_api_state_result) == 0:
 		eprint("System API state table is empty! No state was obtained, so execution aborted.")
 		exit(1)
 
 	# Get the API state to insert with the new classification.
 	system_api_state_entry = system_api_state_result[0]
-	return system_api_state_entry[0]
+	return system_api_state_entry["max_state"]
 
 # ----------------------------------------------------------|
 # Main classifier wrapper code                              |
@@ -186,51 +186,56 @@ mail_entry_result = execute_select_sql_query(database, "SELECT * FROM analyzed_m
 if len(mail_entry_result) < 1:
 	eprint("Mail ID was not found in analyzed_mail table!")
 	exit(1)
-
 # Extract all information from the query result and include it in the JSON object.
 mail_entry = mail_entry_result[0]
-mail_id = mail_entry[0]
-potentially_malicious = True if mail_entry[4] == 1 else False
+mail_id = mail_entry["id"]
+potentially_malicious = True if mail_entry["potentially_malicious"] == 1 else False
 json_obj["mail"] = {}
 json_obj["mail"]["id"] = mail_id
-json_obj["mail"]["timestamp"] = mail_entry[1].strftime("%Y-%m-%d %H:%M:%S")
-json_obj["mail"]["filename"] = mail_entry[2]
-json_obj["mail"]["md5_hash"] = mail_entry[3].hex()
+json_obj["mail"]["timestamp"] = mail_entry["timestamp"].strftime("%Y-%m-%d %H:%M:%S")
+json_obj["mail"]["filename"] = mail_entry["filename"]
+json_obj["mail"]["md5_hash"] = mail_entry["md5_hash"].hex()
 json_obj["mail"]["potentially_malicious"] = potentially_malicious
-json_obj["mail"]["sender"] = mail_entry[5]
-json_obj["mail"]["subject"] = mail_entry[6]
-json_obj["mail"]["bounced_subject"] = mail_entry[7]
-json_obj["mail"]["recipient"] = mail_entry[8]
-json_obj["mail"]["size"] = mail_entry[10]
-json_obj["mail"]["num_attachments"] = mail_entry[11]
-json_obj["mail"]["body_length"] = mail_entry[12]
-json_obj["mail"]["analysis_time"] = mail_entry[13]
-json_obj["mail"]["total_scanned_urls"] = mail_entry[15]
+json_obj["mail"]["sender"] = mail_entry["sender"]
+json_obj["mail"]["subject"] = mail_entry["subject"]
+json_obj["mail"]["bounced_subject"] = mail_entry["bounced_subject"]
+json_obj["mail"]["recipient"] = mail_entry["recipient"]
+json_obj["mail"]["size"] = mail_entry["size"]
+json_obj["mail"]["num_attachments"] = mail_entry["num_attachments"]
+json_obj["mail"]["body_length"] = mail_entry["body_length"]
+json_obj["mail"]["analysis_time"] = mail_entry["analysis_time"]
+json_obj["mail"]["total_scanned_urls"] = mail_entry["total_scanned_urls"]
 
 # Get the sender IP address is stored.
-sender_ip = mail_entry[16]
+sender_ip = mail_entry["sender_ip"]
 if sender_ip:
 	sender_ip_str = str(ipaddress.ip_address(sender_ip))
 else:
 	sender_ip_str = ""
 json_obj["mail"]["sender_ip"] = sender_ip_str
 
+# Get the remaining header values.
+json_obj["mail"]["cc"] = mail_entry["cc"]
+json_obj["mail"]["x_mailer"] = mail_entry["x_mailer"]
+json_obj["mail"]["message_id"] = mail_entry["message_id"]
+json_obj["mail"]["user_agent"] = mail_entry["user_agent"]
+
 # Obtain the sender domain from the mail headers and store it as a separate field.
-sender_domain_matches = re.findall(r"@[a-zA-Z0-9.-]+", mail_entry[5])
+sender_domain_matches = re.findall(r"@[a-zA-Z0-9.-]+", mail_entry["sender"])
 if len(sender_domain_matches) == 1:
 	json_obj["mail"]["sender_domain"] = sender_domain_matches[0].replace("@", "")
 
 # Obtain the recipient domain from the mail headers and store it as a separate field.
-receiver_domain_matches = re.findall(r"@[a-zA-Z0-9.-]+", mail_entry[8])
+receiver_domain_matches = re.findall(r"@[a-zA-Z0-9.-]+", mail_entry["recipient"])
 if len(receiver_domain_matches) == 1:
 	json_obj["mail"]["recipient_domain"] = receiver_domain_matches[0].replace("@", "")
 
 # Add the timestamp from the mail headers if applicable.
-if mail_entry[9] is not None:
-	json_obj["mail"]["mail_timestamp"] = mail_entry[9].strftime("%Y-%m-%d %H:%M:%S")
+if mail_entry["mail_timestamp"] is not None:
+	json_obj["mail"]["mail_timestamp"] = mail_entry["mail_timestamp"].strftime("%Y-%m-%d %H:%M:%S")
 
 # Construct path to find a mail message on disk if applicable.
-mail_message_filename = mail_entry[2]
+mail_message_filename = mail_entry["filename"]
 full_message_path = os.path.join(classifier_config["processing_finished_dir"], mail_message_filename)
 if potentially_malicious:
 	json_obj["mail"]["message_file_path"] = full_message_path
@@ -241,26 +246,26 @@ if len(mail_body_result) < 1:
 	eprint("Mail message body missing from database!")
 else:
 	mail_body_entry = mail_body_result[0]
-	json_obj["mail"]["encoded_body"] = mail_body_entry[0]
+	json_obj["mail"]["encoded_body"] = mail_body_entry["encoded_body"]
 
 # Query the domain associated to the incoming mail message.
-domain_entry_result = execute_select_sql_query(database, "SELECT domain,sinkholed,added,countries.name FROM domains LEFT JOIN countries ON domains.country_id = countries.id WHERE domains.id = %s", (mail_entry[14],))
+domain_entry_result = execute_select_sql_query(database, "SELECT domain,sinkholed,added,countries.name AS country_name FROM domains LEFT JOIN countries ON domains.country_id = countries.id WHERE domains.id = %s", (mail_entry["domain_id"],))
 if len(domain_entry_result) < 1:
 	eprint("No domain was associated to this mail message!")
 else:
 	domain_entry = domain_entry_result[0]
 	json_obj["domain"] = {}
-	json_obj["domain"]["name"] = domain_entry[0]
-	json_obj["domain"]["sinkholed"] = True if domain_entry[1] == 1 else False
-	json_obj["domain"]["added"] = domain_entry[2].strftime("%Y-%m-%d %H:%M:%S")
-	json_obj["domain"]["country"] = domain_entry[3]
+	json_obj["domain"]["name"] = domain_entry["domain"]
+	json_obj["domain"]["sinkholed"] = True if domain_entry["sinkholed"] == 1 else False
+	json_obj["domain"]["added"] = domain_entry["added"].strftime("%Y-%m-%d %H:%M:%S")
+	json_obj["domain"]["country"] = domain_entry["country_name"]
 
 # Select all extracted URLs associated to this mail message. If there are no, we omit the object.
 extracted_urls_result = execute_select_sql_query(database, "SELECT url FROM extracted_urls WHERE mail_id = %s", (mail_id,))
 if len(extracted_urls_result) > 0:
 	extracted_urls = []
 	for url in extracted_urls_result:
-		extracted_urls.append(url[0])
+		extracted_urls.append(url["url"])
 	json_obj["extracted_urls"] = extracted_urls
 
 # Select all extracted BTC addresses associated to this mail message. If there are no, we omit the object.
@@ -268,11 +273,11 @@ extracted_btc_result = execute_select_sql_query(database, "SELECT btc FROM extra
 if len(extracted_btc_result) > 0:
 	extracted_btc = []
 	for btc in extracted_btc_result:
-		extracted_btc.append(btc[0])
+		extracted_btc.append(btc["btc"])
 	json_obj["extracted_btc"] = extracted_btc
 
 # Select all attachments extracted from the database and add them to the JSON object. If there are not attachments, we omit the object.
-attachments_result = execute_select_sql_query(database, "SELECT sha256_hash,size,filename,filename_on_disk,mime_types.description,content_type FROM mail_attachment_link JOIN potentially_malicious_attachments ON potentially_malicious_attachments.id = attachment_id JOIN mime_types ON mime_type_id = mime_types.id WHERE mail_id = %s", (mail_id,))
+attachments_result = execute_select_sql_query(database, "SELECT sha256_hash,size,filename,filename_on_disk,mime_types.description AS mime_type_value,content_type FROM mail_attachment_link JOIN potentially_malicious_attachments ON potentially_malicious_attachments.id = attachment_id JOIN mime_types ON mime_type_id = mime_types.id WHERE mail_id = %s", (mail_id,))
 num_attachments = len(attachments_result)
 attachments_dir = os.path.join(classifier_config["attachments_dir"], mail_message_filename)
 if num_attachments > 0:
@@ -281,14 +286,14 @@ if num_attachments > 0:
 	for a in attachments_result:
 		# Store metadata on the attachment from the database in a JSON object.
 		json_attachment = {}
-		json_attachment["sha256_hash"] = a[0].hex()
-		json_attachment["size"] = a[1]
-		json_attachment["filename"] = a[2]
-		json_attachment["mime_type"] = a[4]
-		json_attachment["content_type"] = a[5]
+		json_attachment["sha256_hash"] = a["sha256_hash"].hex()
+		json_attachment["size"] = a["size"]
+		json_attachment["filename"] = a["filename"]
+		json_attachment["mime_type"] = a["mime_type_value"]
+		json_attachment["content_type"] = a["content_type"]
 
 		# Construct and store the path to the binary file on disk.
-		json_attachment["path"] = os.path.join(attachments_dir, a[3])
+		json_attachment["path"] = os.path.join(attachments_dir, a["filename_on_disk"])
 		attachments.append(json_attachment)
 
 		# Increment counter for this attachment.
@@ -346,10 +351,10 @@ if "detections" in classifier_json:
 
 		# Get the ID of the detection to link to and store the object with it.
 		detection_entry = detection_result[0]
-		detection_id_table[detection_entry[0]] = detection
+		detection_id_table[detection_entry["id"]] = detection
 
 		# Check whether the message should be retained or not.
-		if detection_entry[1] != 0:
+		if detection_entry["store_message_file"] != 0:
 			retain_message = True
 
 	# Get the most recent system API state, we will insert that value with the new classification.
@@ -378,14 +383,14 @@ if "detections" in classifier_json:
 
 				# Query the indicators table to check whether this indicator already exists. If so, we only need to insert a link to the new classification.
 				indicator_type_entry = indicator_type_id_result[0]
-				indicator_type_id = indicator_type_entry[0]
+				indicator_type_id = indicator_type_entry["id"]
 				indicator_result = execute_select_sql_query(database, "SELECT id FROM indicators WHERE indicator_type_id = %s AND value = %s", (indicator_type_id, indicator["value"]))
 				if len(indicator_result) == 0:
 					# Indicator does not exist in the database yet, so insert it here.
 					indicator_id = execute_mutation_sql_query(database, "INSERT INTO indicators(indicator_type_id,value) VALUES (%s,%s)", (indicator_type_id, indicator["value"]))
 				else:
 					indicator_entry = indicator_result[0]
-					indicator_id = indicator_entry[0]
+					indicator_id = indicator_entry["id"]
 
 				# Finally, insert the link between the indicator and the classification.
 				execute_mutation_sql_query(database, "INSERT INTO indicator_classification_link (classifications_link_id,indicator_id,confidence) VALUES (%s,%s,%s)", (classification_link_id, indicator_id, indicator["confidence"]))
