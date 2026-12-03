@@ -76,6 +76,18 @@ static uint32_t has_questionable_attachment_exts(nlohmann::json& attachment_inpu
 	return num_matches;
 }
 
+// Obtains the right hand side of an email address or message ID.
+static bool get_right_hand_side(const std::string& input, std::string& output)
+{
+	// Check if there is an '@' sign to find in the input string and that there is something after it.
+	const auto at_sign_pos = input.find("@");
+	if (at_sign_pos == std::string::npos || at_sign_pos == input.length() - 1) return false;
+
+	// Extract the second part.
+	output = input.substr(at_sign_pos + 1);
+	return true;
+}
+
 // Analyzes mail message features using heuristics and outputs a score based on those results.
 bool heuristic_proc(nlohmann::json& input, classifier_module_result& output)
 {
@@ -140,6 +152,31 @@ bool heuristic_proc(nlohmann::json& input, classifier_module_result& output)
 				output.rules.push_back(module_result_rule(4, "Mismatch between attachment Content-Type header and locally computed MIME-type", 10));
 				score += 10;
 				break;
+			}
+		}
+	}
+
+	// Run some tests on the sender.
+	if (mail_input.find("sender") != mail_input.end())
+	{
+		// Extract the sender domain.
+		std::string sender_domain;
+		if (get_right_hand_side(mail_input["sender"], sender_domain))
+		{
+			// Test the sender domain against the message ID. By convention the right size of the ID must match the sender domain.
+			if (mail_input.find("message_id") != mail_input.end())
+			{
+				// Extract domain part from message ID as well, but remove the trailing '>' first.
+				std::string message_id_right;
+				if (get_right_hand_side(mail_input["message_id"], message_id_right))
+				{
+					// Rule 5: a mismatch between the sender domain and message ID.
+					if (message_id_right != sender_domain)
+					{
+						score += 10;
+						output.rules.push_back(module_result_rule(5, "Mismatch between sender domain and right-hand side of message ID", 10));
+					}
+				}
 			}
 		}
 	}
