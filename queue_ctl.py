@@ -90,6 +90,15 @@ if args.add_mail_ids:
 	# Obtain the mail IDs and check whether they are already in the queue or not.
 	mail_ids = args.add_mail_ids
 	for mail_id in mail_ids:
+		# Determine if the specified mail ID actually exists.
+		mail_id_check_result = execute_select_sql_query(database, "SELECT id FROM analyzed_mail WHERE id = %s", (mail_id,))
+		if len(mail_id_check_result) == 0:
+			if verbose:
+				# Does not exist, so skip it and throw a warning.
+				print("WARNING: Mail ID: %i does not exist in the database. Skipping." % mail_id)
+				continue
+
+		# Mail ID exists so foreign key constraints will resolve. Now check whether the ID already exists in the classifier queue or not.
 		queue_entries_result = execute_select_sql_query(database, "SELECT id FROM spam_classifier_queue WHERE mail_id = %s", (mail_id,))
 		if len(queue_entries_result) > 0:
 			if verbose:
