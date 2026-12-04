@@ -1,6 +1,6 @@
 CC        := g++
 LD        := g++
-CFLAGS    := -Wall -O3
+CFLAGS    := -Wall -O3 -std=c++20
 
 MODULES   := heuristic scam_generic advertisement
 SRC_DIR   := src $(addprefix src/modules/,$(MODULES))

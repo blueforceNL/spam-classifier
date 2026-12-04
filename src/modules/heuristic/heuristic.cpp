@@ -12,11 +12,15 @@ std::vector<std::string> list_of_suspicious_attachment_exts = {
 	"htm", "html", "iso", "img", "lnk", "js", "vbs", "hta", "one", "svg", "xlsm", "docm", "exe", "bat", "com", "dll", "sys"
 };
 
-// C++23 implements the contains function for std::string but the compiler doesn't support that yet. So let's implement ourselves for now.
-static bool string_contains(const std::string& str, const char* substr)
-{
-	return str.find(substr) != std::string::npos;
-}
+// List of known legitimate X-Mailer header values.
+std::vector<std::string> list_of_known_legitimate_x_mailers = {
+	"Apple Mail", "iPhone Mail", "iPad Mail", "Infraware POLARIS Mobile Mailer", "Microsoft", "FMMailer", "OxiMailing",
+	"Coremail MTA server", "SwiftMailer", "Smart_Send", "PHPMailer", "Pegasus Mail", "Exim", "MailMasterPC", "MLSMTP",
+	"SamLogic", "Blat", "Postfix", "Zoho Campaigns", "ActiveCampaign", "Foxmail", "Sendy", "Sendinblue", "WebService",
+	"Create Send", "Espacebusiness", "Criaenvio", "e-Com", "WMail", "Mailchimp", "ElasticEmail", "XWall", "Alimail",
+	"Open-Xchange", "Chilkat", "HMail", "eC-Messenger", "MedicareKitMailer", "Thunderbird", "Enormail", "Dolibarr",
+	"XMail", "Oracle", "Evensun", "WPMailSMTP", "TOPdesk", "MailSender", "Zendesk", "Zimbra"
+};
 
 // Tests the HTML body for script tags having a minimum length.
 // Email clients should ignore scripts, but attackers still like to try.
@@ -157,14 +161,14 @@ bool heuristic_proc(nlohmann::json& input, classifier_module_result& output)
 	}
 
 	// Run some tests on the sender.
-	if (mail_input.find("sender") != mail_input.end())
+	if (mail_input.find("sender") != mail_input.end() && !mail_input["sender"].is_null())
 	{
 		// Extract the sender domain.
 		std::string sender_domain;
 		if (get_right_hand_side(mail_input["sender"], sender_domain))
 		{
 			// Test the sender domain against the message ID. By convention the right size of the ID must match the sender domain.
-			if (mail_input.find("message_id") != mail_input.end())
+			if (mail_input.find("message_id") != mail_input.end() && !mail_input["message_id"].is_null())
 			{
 				// Extract domain part from message ID as well, but remove the trailing '>' first.
 				std::string message_id_right;
@@ -178,6 +182,29 @@ bool heuristic_proc(nlohmann::json& input, classifier_module_result& output)
 					}
 				}
 			}
+		}
+	}
+
+	// Test the X-Mailer header value against known good ones and identify garbage.
+	if (mail_input.find("x_mailer") != mail_input.end() && !mail_input["x_mailer"].is_null())
+	{
+		const std::string& x_mailer = mail_input["x_mailer"];
+		bool is_known_good = false;
+		for (auto& known_x_mailer : list_of_known_legitimate_x_mailers)
+		{
+			// Rule 6: Unknown X-Mailer header value.
+			if (x_mailer.starts_with(known_x_mailer))
+			{
+				is_known_good = true;
+				break;
+			}
+		}
+
+		// Found it not to match a known good ones?
+		if (!is_known_good)
+		{
+			score += 10;
+			output.rules.push_back(module_result_rule(6, "Unknown X-Mailer header value", 10));
 		}
 	}
 
