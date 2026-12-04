@@ -168,17 +168,26 @@ bool heuristic_proc(nlohmann::json& input, classifier_module_result& output)
 		if (get_right_hand_side(mail_input["sender"], sender_domain))
 		{
 			// Test the sender domain against the message ID. By convention the right size of the ID must match the sender domain.
-			if (mail_input.find("message_id") != mail_input.end() && !mail_input["message_id"].is_null())
+			if (mail_input.find("message_id") != mail_input.end())
 			{
-				// Extract domain part from message ID as well, but remove the trailing '>' first.
-				std::string message_id_right;
-				if (get_right_hand_side(mail_input["message_id"], message_id_right))
+				// Rule 5: missing message ID header is suspicious.
+				if (mail_input["message_id"].is_null())
 				{
-					// Rule 5: a mismatch between the sender domain and message ID.
-					if (message_id_right != sender_domain)
+					score += 10;
+					output.rules.push_back(module_result_rule(5, "missing message ID header is suspicious", 10));
+				}
+				else
+				{
+					// Extract domain part from message ID as well, but remove the trailing '>' first.
+					std::string message_id_right;
+					if (get_right_hand_side(mail_input["message_id"], message_id_right))
 					{
-						score += 10;
-						output.rules.push_back(module_result_rule(5, "Mismatch between sender domain and right-hand side of message ID", 10));
+						// Rule 6: a mismatch between the sender domain and message ID.
+						if (message_id_right != sender_domain)
+						{
+							score += 10;
+							output.rules.push_back(module_result_rule(6, "Mismatch between sender domain and right-hand side of message ID", 10));
+						}
 					}
 				}
 			}
@@ -192,7 +201,7 @@ bool heuristic_proc(nlohmann::json& input, classifier_module_result& output)
 		bool is_known_good = false;
 		for (auto& known_x_mailer : list_of_known_legitimate_x_mailers)
 		{
-			// Rule 6: Unknown X-Mailer header value.
+			// Rule 7: Unknown X-Mailer header value.
 			if (x_mailer.starts_with(known_x_mailer))
 			{
 				is_known_good = true;
@@ -204,7 +213,7 @@ bool heuristic_proc(nlohmann::json& input, classifier_module_result& output)
 		if (!is_known_good)
 		{
 			score += 10;
-			output.rules.push_back(module_result_rule(6, "Unknown X-Mailer header value", 10));
+			output.rules.push_back(module_result_rule(7, "Unknown X-Mailer header value", 10));
 		}
 	}
 
