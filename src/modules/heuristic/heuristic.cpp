@@ -7,6 +7,7 @@
 #define MIN_SCRIPT_LENGTH 128
 #define MAX_NUMBER_OF_ATTACHMENTS (uint32_t)3
 #define MAX_EXTENSION_LENGTH 5
+#define MIN_CC_ENTRIES 7
 
 // List of file extensions marked as suspicious for spam emails. Not a very strong check, but different rules stack on top of each other.
 std::vector<std::string> list_of_suspicious_attachment_exts = {
@@ -22,6 +23,21 @@ std::vector<std::string> list_of_known_legitimate_x_mailers = {
 	"Open-Xchange", "Chilkat", "HMail", "eC-Messenger", "MedicareKitMailer", "Thunderbird", "Enormail", "Dolibarr",
 	"XMail", "Oracle", "Evensun", "WPMailSMTP", "TOPdesk", "MailSender", "Zendesk", "Zimbra"
 };
+
+// Splits a string into a vector by separator.
+static std::vector<std::string> split_string_by_sep(const std::string &text, const char sep)
+{
+	std::vector<std::string> tokens;
+	uint64_t start = 0, end = 0;
+	while ((end = text.find(sep, start)) != std::string::npos)
+	{
+		tokens.push_back(text.substr(start, end - start));
+		start = end + 1;
+	}
+
+	tokens.push_back(text.substr(start));
+	return tokens;
+}
 
 // Tests the HTML body for script tags having a minimum length.
 // Email clients should ignore scripts, but attackers still like to try.
@@ -232,6 +248,18 @@ bool heuristic_proc(nlohmann::json& input, classifier_module_result& output)
 	{
 		score += 10;
 		output.rules.push_back(module_result_rule(8, "Potential placeholder variables inside email body indicate bulk mailer", 10));
+	}
+
+	// Rule 9: Many email addresses in the CC list on trapped mail point to a slice of a spammers recipient list.
+	if (mail_input.find("cc") != mail_input.end() && !mail_input["cc"].is_null())
+	{
+		// Split CC list into separate email addresses so we can count them.
+		auto cc_list = split_string_by_sep(mail_input["cc"], ',');
+		if (cc_list.size() >= MIN_CC_ENTRIES)
+		{
+			score += 10;
+			output.rules.push_back(module_result_rule(9, "Many email addresses in the CC list on trapped mail point to a slice of a spammers recipient list", 10));
+		}
 	}
 
 	// Did any of the rules match? If so, output the result object.
