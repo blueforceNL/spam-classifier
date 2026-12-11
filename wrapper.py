@@ -260,6 +260,18 @@ else:
 	json_obj["domain"]["added"] = domain_entry["added"].strftime("%Y-%m-%d %H:%M:%S")
 	json_obj["domain"]["country"] = domain_entry["country_name"]
 
+# Query the sender domain as well so we can check whether it is sinkholed.
+sender_domain_entry_result = execute_select_sql_query(database, "SELECT domain,sinkholed,added,countries.name AS country_name FROM domains LEFT JOIN countries ON domains.country_id = countries.id WHERE domain = %s", (json_obj["mail"]["sender_domain"],))
+if len(sender_domain_entry_result) < 1:
+	eprint("No sender domain information in the database!")
+else:
+	domain_entry = sender_domain_entry_result[0]
+	json_obj["sender_domain"] = {}
+	json_obj["sender_domain"]["name"] = domain_entry["domain"]
+	json_obj["sender_domain"]["sinkholed"] = True if domain_entry["sinkholed"] == 1 else False
+	json_obj["sender_domain"]["added"] = domain_entry["added"].strftime("%Y-%m-%d %H:%M:%S")
+	json_obj["sender_domain"]["country"] = domain_entry["country_name"]
+
 # Select all extracted URLs associated to this mail message. If there are no, we omit the object.
 extracted_urls_result = execute_select_sql_query(database, "SELECT url FROM extracted_urls WHERE mail_id = %s", (mail_id,))
 if len(extracted_urls_result) > 0:
