@@ -2,6 +2,7 @@
 #include <encodings.h>
 #include <vector>
 #include <algorithm>
+#include <regex>
 
 #define MIN_SCRIPT_LENGTH 128
 #define MAX_NUMBER_OF_ATTACHMENTS (uint32_t)3
@@ -38,6 +39,14 @@ static bool test_html_script_tags(const std::string& body)
 	// Still here, so we have a completed script block inside the email. Test for the length as final check.
 	const uint32_t script_length = script_end - (script_start + 8);
 	return script_length >= MIN_SCRIPT_LENGTH;
+}
+
+// Tests the email message body for potentially failed template fields; indicating a bulk mailer was used to send the email.
+static bool contains_failed_templating_variables(const std::string& body)
+{
+	std::regex placeholder_pattern("\\{\\{[a-zA-Z0-9_ ]+\\}\\}");
+	std::smatch match;
+	return std::regex_search(body, match, placeholder_pattern);
 }
 
 // Tests whether there are attachments having a file extension suggesting a high risk in an email message.
@@ -215,6 +224,14 @@ bool heuristic_proc(nlohmann::json& input, classifier_module_result& output)
 			score += 10;
 			output.rules.push_back(module_result_rule(7, "Unknown X-Mailer header value", 10));
 		}
+	}
+
+	// Some bulk mailers have failed templates, resulting in that the body contains placeholders. Test the body for placeholders.
+	// Rule 8: Potential placeholder variables inside email body indicate bulk mailer.
+	if (contains_failed_templating_variables(body))
+	{
+		score += 10;
+		output.rules.push_back(module_result_rule(8, "Potential placeholder variables inside email body indicate bulk mailer", 10));
 	}
 
 	// Did any of the rules match? If so, output the result object.
