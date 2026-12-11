@@ -265,14 +265,29 @@ bool heuristic_proc(nlohmann::json& input, classifier_module_result& output)
 	// Assess the receiver domain.
 	if (input.find("domain") != input.end() && !input["domain"].is_null())
 	{
-		// Rule 10: If the sender domain is not sinkhole, the sender might be spoofed.
+		// Rule 10: If the recipient domain is not sinkholed, the sender might be spoofed.
 		auto domain_obj = input["domain"];
 		if (domain_obj.find("sinkholed") != domain_obj.end() && !domain_obj["sinkholed"].is_null())
 		{
 			if (!domain_obj["sinkholed"])
 			{
 				score += 10;
-				output.rules.push_back(module_result_rule(10, "If the sender domain is not sinkhole, the sender might be spoofed", 10));
+				output.rules.push_back(module_result_rule(10, "If the recipient domain is not sinkholed, the sender might be spoofed", 10));
+			}
+		}
+	}
+
+	// Assess sender domain information too.
+	if (input.find("sender_domain") != input.end() && !input["sender_domain"].is_null())
+	{
+		// Rule 11: If the sender domain is sinkholed, it might be spoofed.
+		auto domain_obj = input["sender_domain"];
+		if (domain_obj.find("sinkholed") != domain_obj.end() && !domain_obj["sinkholed"].is_null())
+		{
+			if (domain_obj["sinkholed"])
+			{
+				score += 10;
+				output.rules.push_back(module_result_rule(11, "If the sender domain is sinkholed, it might be spoofed", 10));
 			}
 		}
 	}
