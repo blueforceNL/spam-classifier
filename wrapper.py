@@ -234,6 +234,10 @@ if len(receiver_domain_matches) == 1:
 if mail_entry["mail_timestamp"] is not None:
 	json_obj["mail"]["mail_timestamp"] = mail_entry["mail_timestamp"].strftime("%Y-%m-%d %H:%M:%S")
 
+	# Add the difference between the actual timestamp and mail timestamp in days too.
+	ts_diff = (mail_entry["timestamp"] - mail_entry["mail_timestamp"]).days
+	json_obj["mail"]["timestamp_diff"] = ts_diff
+
 # Construct path to find a mail message on disk if applicable.
 mail_message_filename = mail_entry["filename"]
 full_message_path = os.path.join(classifier_config["processing_finished_dir"], mail_message_filename)
