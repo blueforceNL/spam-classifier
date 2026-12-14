@@ -292,6 +292,23 @@ bool heuristic_proc(nlohmann::json& input, classifier_module_result& output)
 		}
 	}
 
+	// Assess the difference in actual receive timestamp and the timestamp specified in the mail headers.
+	if (mail_input.find("timestamp_diff") != mail_input.end() && !mail_input["timestamp_diff"].is_null())
+	{
+		// Rule 12: Email has a timestamp at least three days in the future.
+		if (mail_input["timestamp_diff"] <= -3)
+		{
+			score += 10;
+			output.rules.push_back(module_result_rule(12, "Email has a timestamp at least three days in the future", 10));
+		}
+		else if (mail_input["timestamp_diff"] >= 14)
+		{
+			// Rule 13: Email timestamp is at least two weeks in the past.
+			score += 10;
+			output.rules.push_back(module_result_rule(13, "Email timestamp is at least two weeks in the past", 10));
+		}
+	}
+
 	// Did any of the rules match? If so, output the result object.
 	if (!score) return false;
 
