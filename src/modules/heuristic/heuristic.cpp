@@ -8,6 +8,7 @@
 #define MAX_NUMBER_OF_ATTACHMENTS (uint32_t)3
 #define MAX_EXTENSION_LENGTH 5
 #define MIN_CC_ENTRIES 7
+#define MIN_SPACE_SLED 8
 
 // List of file extensions marked as suspicious for spam emails. Not a very strong check, but different rules stack on top of each other.
 std::vector<std::string> list_of_suspicious_attachment_exts = {
@@ -63,6 +64,55 @@ static bool contains_failed_templating_variables(const std::string& body)
 	std::regex placeholder_pattern("\\{\\{[a-zA-Z0-9_ ]+\\}\\}");
 	std::smatch match;
 	return std::regex_search(body, match, placeholder_pattern);
+}
+
+// Performs brief lexical checks against the subject; the ratio of upper/lowercase characters and minimum length.
+// Subjects only having uppercase letters and consist of those for at two thirds are suspicious.
+static bool is_subject_questionable(const std::string& subject)
+{
+	// We require at least a subject of 8 characters in length.
+	if (subject.length() < 8) return false;
+
+	// Count the number of uppercase characters, spaces and digits.
+	uint32_t uppercase = 0;
+	uint32_t sled_length = 0;
+	uint32_t max_sled_length = 0;
+	for (uint32_t i = 0; i < subject.length(); ++i)
+	{
+		if (std::isupper(subject[i]))
+		{
+			++uppercase;
+			max_sled_length = std::max(sled_length, max_sled_length);
+			sled_length = 0;
+		}
+		else
+		{
+			// Check for a sled of spaces.
+			if (subject[i] == 0x20)
+			{
+				if (sled_length) ++sled_length;
+				else sled_length = 1;
+			}
+			else
+			{
+				// Reset sled counter.
+				max_sled_length = std::max(sled_length, max_sled_length);
+				sled_length = 0;
+			}
+		}
+	}
+
+	// Calculate ratio of uppercase characters relative to the length.
+	double upper_ratio = (double)uppercase / subject.length();
+
+	// Subjects consisting solely of uppercase characters (at least 2/3 of total length), spaces and digits are questionable.
+	if (upper_ratio >= 0.66) return true;
+
+	// Another interesting condition is a significant sled of spaces which may be used to push the subject out of view from the reader in an email client.
+	if (max_sled_length >= MIN_SPACE_SLED) return true;
+
+	// Still here, so not questionable.
+	return false;
 }
 
 // Tests whether there are attachments having a file extension suggesting a high risk in an email message.
@@ -307,6 +357,13 @@ bool heuristic_proc(nlohmann::json& input, classifier_module_result& output)
 			score += 10;
 			output.rules.push_back(module_result_rule(13, "Email timestamp is at least two weeks in the past", 10));
 		}
+	}
+
+	// Rule 14: Subject containing solely uppercase characters or sleds of spaces are questionable.
+	if (mail_input.find("subject") != mail_input.end() && !mail_input["subject"].is_null() && is_subject_questionable(mail_input["subject"]))
+	{
+		score += 10;
+		output.rules.push_back(module_result_rule(14, "Subject containing solely uppercase characters or sleds of spaces are questionable", 10));
 	}
 
 	// Did any of the rules match? If so, output the result object.
