@@ -236,6 +236,7 @@ bool heuristic_proc(nlohmann::json& input, classifier_module_result& output)
 	}
 
 	// Run some tests on the sender.
+	bool sender_domain_detected = false;
 	if (mail_input.find("sender") != mail_input.end() && !mail_input["sender"].is_null())
 	{
 		// Extract the sender domain.
@@ -243,6 +244,7 @@ bool heuristic_proc(nlohmann::json& input, classifier_module_result& output)
 		if (get_right_hand_side(mail_input["sender"], sender_domain))
 		{
 			// Test the sender domain against the message ID. By convention the right size of the ID must match the sender domain.
+			sender_domain_detected = true;
 			if (mail_input.find("message_id") != mail_input.end())
 			{
 				// Rule 5: missing message ID header is suspicious.
@@ -339,6 +341,17 @@ bool heuristic_proc(nlohmann::json& input, classifier_module_result& output)
 				score += 10;
 				output.rules.push_back(module_result_rule(11, "If the sender domain is sinkholed, it might be spoofed", 10));
 			}
+		}
+
+	}
+	else
+	{
+		// Check the sender field to double check there is probably no domain and email address in there.
+		// Rule 15: No sender domain in the headers, but just a name or something else is odd.
+		if (!sender_domain_detected)
+		{
+			score += 10;
+			output.rules.push_back(module_result_rule(15, "No sender domain in the headers, but just a name or something else is odd", 10));
 		}
 	}
 
